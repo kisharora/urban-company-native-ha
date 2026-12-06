@@ -1,0 +1,65 @@
+blueprint:
+  name: Urban Company Native doorbell notification
+  description: Send a Companion app alert when someone rings your Native lock.
+  domain: automation
+  source_url: https://github.com/kisharora/urban-company-native-ha/blob/main/blueprints/automation/doorbell_notification.yaml
+  homeassistant:
+    min_version: "2026.8.3"
+  input:
+    doorbell_event:
+      name: Doorbell press entity
+      selector:
+        entity:
+          filter:
+            - integration: urbancompany
+              domain: event
+              device_class: doorbell
+    notify_action:
+      name: Notification action
+      description: Enter the phone's notify.mobile_app action or a notify group.
+      selector:
+        text:
+    visitor_camera:
+      name: Visitor camera
+      description: Optionally attach the latest visitor photo.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - integration: urbancompany
+              domain: camera
+    open_android_app:
+      name: Open Urban Company button for Android
+      description: Enable for recipients using the signed-in Urban Company Android app.
+      default: false
+      selector:
+        boolean:
+
+mode: parallel
+triggers:
+  - trigger: state
+    entity_id: !input doorbell_event
+    not_to:
+      - unknown
+      - unavailable
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.to_state.attributes.get('event_type') == 'ring'
+         and trigger.to_state.attributes.get('activity_id')
+         and trigger.to_state.attributes.get('activity_id') != trigger.from_state.attributes.get('activity_id') }}
+actions:
+  - variables:
+      doorbell: !input doorbell_event
+      camera: !input visitor_camera
+      open_app: !input open_android_app
+  - action: !input notify_action
+    data:
+      title: Urban Company doorbell
+      message: "{{ state_attr(doorbell, 'friendly_name') or 'Someone rang the doorbell' }}"
+      data: >-
+        {% set photo = {'image': '/api/camera_proxy/' ~ camera} if camera else {} %}
+        {% set button = {'actions': [{'action': 'URI', 'title': 'Open Urban Company',
+                                     'uri': 'app://com.urbanclap.urbanclap'}]} if open_app else {} %}
+        {{ dict(photo, **button) }}
