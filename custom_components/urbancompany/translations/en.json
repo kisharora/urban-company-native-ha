@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Urban Company",
+        "description": "Use the phone number registered with your Urban Company account.",
+        "data": {
+          "phone": "Phone number"
+        }
+      },
+      "otp": {
+        "title": "Enter the sign-in code",
+        "description": "Urban Company sent a one-time code to the phone number you entered.",
+        "data": {
+          "otp": "Sign-in code"
+        }
+      }
+    },
+    "error": {
+      "invalid_phone": "Enter the phone number registered with your Urban Company account.",
+      "otp_failed": "Urban Company could not send the sign-in code.",
+      "invalid_otp": "Urban Company rejected the sign-in code.",
+      "cannot_connect": "Could not connect to Urban Company."
+    },
+    "abort": {
+      "already_configured": "This Urban Company account is already set up.",
+      "no_devices": "This account has no supported Native devices.",
+      "reauth_successful": "Urban Company was reauthenticated.",
+      "wrong_account": "Sign in with the same Urban Company account."
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "domain": "urbancompany",
+  "name": "Urban Company Native",
+  "codeowners": [
+    "@kisharora"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/kisharora/urban-company-native-ha",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/kisharora/urban-company-native-ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
