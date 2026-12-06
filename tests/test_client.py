@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from urbancompany_native import Appliance, UrbanCompanyAuthError, UrbanCompanyClient, UrbanCompanyError
 from urbancompany_native.client import media_url
-from urbancompany_native.parsing import lock_history, purifier_details
+from urbancompany_native.parsing import lock_history, lock_summary, purifier_details
 
 
 def widget(text=None):
@@ -110,6 +110,17 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in result], [second, first])
         self.assertEqual([row["occurred_at"] for row in result], [stamp + 7.24, stamp])
         self.assertTrue(all(row["is_ring"] for row in result))
+
+    def test_recorded_doorbell_unlock_precedes_an_older_fingerprint_entry(self):
+        history = [
+            {"title": "Door bell rung", "detail": "8:25 PM", "is_ring": True},
+            {"title": "Door bell rung", "detail": "8:24 PM • Unlocked by Test Member", "is_ring": True},
+            {"title": "Unlocked by Another Member", "detail": "Yesterday • Via Fingerprint", "is_ring": False},
+        ]
+        result = lock_summary({}, history)
+        self.assertEqual(result["last_unlocked_by"], "Test Member")
+        self.assertEqual(result["last_unlock_time"], "8:24 PM")
+        self.assertEqual(result["last_unlock_method"], "Doorbell")
 
     def test_time_of_day_text_alone_has_no_absolute_event_time(self):
         result = lock_history({"activity_1_0_0": activity("Doorbell Rung")})

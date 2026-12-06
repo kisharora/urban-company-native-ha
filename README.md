@@ -31,7 +31,7 @@ The **Doorbell** binary sensor is a recent-activity indicator. Use the event ent
 Install from GitHub in a Python 3.11 or newer environment.
 
 ```sh
-python -m pip install "urbancompany-native @ git+https://github.com/kisharora/urban-company-native-ha.git@v0.1.0"
+python -m pip install "urbancompany-native @ git+https://github.com/kisharora/urban-company-native-ha.git@v0.1.1"
 ```
 
 ```python

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "urbancompany-native"
-version = "0.1.0"
+version = "0.1.1"
 description = "Python client for Urban Company Native Lock Pro and Native M2 water purifiers"
 readme = "README.md"
 requires-python = ">=3.11"

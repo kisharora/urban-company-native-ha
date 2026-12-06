@@ -89,12 +89,17 @@ def lock_summary(store: dict, history: list[dict]) -> dict:
             break
 
     for event in history:
-        actor = re.match(r"unlocked by (.+)", event["title"], re.IGNORECASE)
+        time_label, _, detail = event["detail"].partition("•")
+        if event["is_ring"]:
+            actor = re.match(r"unlocked by (.+)", detail.strip(), re.IGNORECASE)
+            method = "Doorbell"
+        else:
+            actor = re.match(r"unlocked by (.+)", event["title"], re.IGNORECASE)
+            method = re.sub(r"^\s*via\s+", "", detail, flags=re.IGNORECASE).strip()
         if actor:
-            time_label, _, method = event["detail"].partition("•")
             result["last_unlocked_by"] = actor[1].strip()
             result["last_unlock_time"] = time_label.strip() or None
-            result["last_unlock_method"] = re.sub(r"^\s*via\s+", "", method, flags=re.IGNORECASE).strip() or None
+            result["last_unlock_method"] = method or None
             break
     return result
 
