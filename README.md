@@ -9,7 +9,17 @@ An independent Home Assistant integration and Python client for Urban Company's 
 | Native Lock Pro | Individual doorbell events, latest visitor photo, battery level and warning, latest recorded entry and member count | Lock diagnostics, recent activity, doorbell history and short-lived visitor clip URLs |
 | Native M2 Pro | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
 
-This preview supports lock monitoring, doorbell alerts and purifier presets. The camera entity shows the latest recorded visitor photo. Home Assistant receives updates by polling the Urban Company cloud. See [Remote unlock and device IDs](#remote-unlock-and-device-ids) for current lock control support.
+## What runs on your Home Assistant host
+
+Home Assistant and the Python client connect directly to Urban Company's cloud. After account sign-in, the Home Assistant host polls for doorbell events, visitor photos, lock history and purifier readings even when the household phones are off. It can send alerts to the Home Assistant Companion app recipients you choose.
+
+| Workflow | Connection |
+| --- | --- |
+| Lock monitoring and purifier support | Native device ↔ Urban Company cloud ↔ Home Assistant host |
+| Doorbell alerts | Home Assistant host → selected Companion app recipients |
+| Visitor unlock today | A person confirms **Unlock** in the signed-in Urban Company app → Urban Company cloud → lock |
+
+The Android notification shortcut opens the Urban Company app on the recipient's phone. Home Assistant receives the bell event independently. Each family member's ability to unlock comes from their access to the lock in Urban Company.
 
 ## Install with HACS
 
@@ -22,7 +32,7 @@ The integration targets Home Assistant 2026.8.3 and newer. This preview was test
 
 ## Doorbell automations
 
-Import the [doorbell notification blueprint](https://github.com/kisharora/urban-company-native-ha/blob/main/blueprints/automation/doorbell_notification.yaml) in **Settings → Automations & scenes → Blueprints → Import blueprint**. Create an automation for each lock and select its **Doorbell press** event entity. Enter a phone's `notify.mobile_app_…` action (as shown in **Developer tools → Actions**) or a Home Assistant notify group. Optionally select the lock's **Visitor camera** to attach the latest visitor photo.
+Import the [doorbell notification blueprint](https://github.com/kisharora/urban-company-native-ha/blob/main/blueprints/automation/doorbell_notification.yaml) in **Settings → Automations & scenes → Blueprints → Import blueprint**. Create an automation for each lock and select its **Doorbell press** event entity. Enter a phone's `notify.mobile_app_…` action (as shown in **Tools → Actions**) or a Home Assistant notify group. Optionally select the lock's **Visitor camera** to attach the latest visitor photo.
 
 For Android recipients who have signed in to Urban Company, enable **Open Urban Company button for Android**. The button launches the app. Open the active visitor request in the Urban Company notification and confirm **Unlock** there while the request is still available. For iOS, leave the Android option off and use the Urban Company notification to open the visitor request. Create separate automations or notify groups for Android and iOS if needed.
 
@@ -30,11 +40,11 @@ For a custom automation, use a state trigger on the lock's **Doorbell press** ev
 
 ## Remote unlock and device IDs
 
-Urban Company's **Doorbell Connect** gives the signed-in Urban Company app a time-limited visitor request. The Home Assistant integration can read the doorbell event and visitor photo. The official app handles remote unlock, visitor PINs and lock member management. Home Assistant unlock and advance approval for a later ring both depend on supported unlock authorization.
+Urban Company's **Doorbell Connect** gives the signed-in app a time-limited visitor request. In a Native Lock Pro test, the official app opened the latch. A separate unlock attempt from a legacy Home Assistant client received `user_not_authorized` about 1.5 seconds after a fresh ring. A passive capture showed a connection to the same Urban Company host at the app tap. HTTPS kept the request and its authorization encrypted.
 
-A test on a Native Lock Pro verified that the official app opened the latch. A separate unlock request from a legacy Home Assistant client received `user_not_authorized` about 1.5 seconds after a fresh ring. The app capture shows encrypted traffic to the same Urban Company host the client uses. It establishes the host and timing. The vendor authorization for the app request remains unknown.
+Home Assistant creates and stores its own client ID at sign-in. Use that ID with the integration's account login. A phone's device ID identifies its app installation. Urban Company decides which operations a signed-in session can perform.
 
-Home Assistant generates and stores a separate client ID when you sign in. Use that generated ID and sign in with your registered number. A phone's device ID identifies an installation. Urban Company decides what an authenticated session may do. Supporting unlock from Home Assistant requires a vendor-supported authorization method. The [Native Lock Pro documentation](https://www.urbancompany.com/native/smart-locks/pro) describes unlock through the Urban Company app.
+The goal for [direct Home Assistant unlock](https://github.com/kisharora/urban-company-native-ha/issues/1) is for the host to authorize one active visitor request through a supported Urban Company interface, with phones serving as optional alert recipients. **Unlock from Home Assistant** and **Advance Unlock** for a later ring both depend on that authorization. Urban Company documents remote unlock, visitor PINs and lock member management in the official app. [Native Lock Pro documentation](https://www.urbancompany.com/native/smart-locks/pro)
 
 If the built-in lock bell works but a separate home bell never creates a visitor request in the Urban Company app, have the installer verify the Doorbell Connect module, its wiring and its setup. Home Assistant receives the events Urban Company records.
 
