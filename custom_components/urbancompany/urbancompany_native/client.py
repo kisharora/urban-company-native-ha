@@ -8,15 +8,23 @@ from uuid import uuid4
 
 import requests
 
-from .parsing import lock_history, lock_summary, purifier_details, purifier_diagnostics, texts
+from .parsing import (
+    lock_history,
+    lock_summary,
+    purifier_diagnostics,
+    purifier_filter_metrics,
+    purifier_native_details,
+    texts,
+)
 
 _LOGGER = logging.getLogger(__name__)
 API = "https://www.urbanclap.com/api"
 SCREEN = "/v2/supply/appliances/getScreenDetails"
+DETAILS_SCREEN = "/v2/growth/appliances/getDetailsScreen"
 MEDIA_HOST = "content.urbancompany.com"
 GLASS_VOLUMES = (250, 300, 350, 400)
 BOTTLE_VOLUMES = (500, 700, 750, 1000)
-PRODUCT_TYPES = {"SMART_LOCK_GEN3": "lock", "RO_NATIVE_M2_UC": "ro"}
+PRODUCT_TYPES = {"SMART_LOCK_GEN3": "lock", "RO_NATIVE_M2_UC": "ro", "RO_NATIVE_M2": "ro"}
 
 
 class UrbanCompanyError(Exception):
@@ -228,12 +236,9 @@ class UrbanCompanyClient:
         """Get Native M2 telemetry, diagnostics and current dispensing presets."""
         if device.kind != "ro":
             raise ValueError("Purifier status requires a Native RO purifier")
-        data = self._screen(
-            device, "device_details", "details", customerId=device.account_id,
-            userId=device.account_id,
-        )
-        state = purifier_details(data)
-        for read in (self._purifier_diagnostics, self._purifier_presets):
+        data = self._data_store(self._post(DETAILS_SCREEN, {"applianceId": device.id}))
+        state = purifier_native_details(data)
+        for read in (self._purifier_filters, self._purifier_diagnostics, self._purifier_presets):
             try:
                 state.update(read(device))
             except UrbanCompanyAuthError:
@@ -241,6 +246,9 @@ class UrbanCompanyClient:
             except UrbanCompanyError as err:
                 _LOGGER.debug("Additional purifier data unavailable: %s", err)
         return state
+
+    def _purifier_filters(self, device: Appliance) -> dict:
+        return purifier_filter_metrics(self._screen(device, "filters", "details"))
 
     def _purifier_diagnostics(self, device: Appliance) -> dict:
         return purifier_diagnostics(self._screen(device, "diagnostics", "details"))

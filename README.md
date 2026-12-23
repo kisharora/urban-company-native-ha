@@ -7,7 +7,8 @@ An independent Home Assistant integration and Python client for Urban Company's 
 | Device | Home Assistant | Python client |
 | --- | --- | --- |
 | Native Lock Pro | Individual doorbell events, latest visitor photo, battery level and warning, latest recorded entry and member count | Lock diagnostics, recent activity, doorbell history and short-lived visitor clip URLs |
-| Native M2 Pro | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
+| Native M2 (`RO_NATIVE_M2`) | TDS readings, filter life and water use | Purifier measurements |
+| Native M2 Pro (`RO_NATIVE_M2_UC`) | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
 
 ## What runs on your Home Assistant host
 
