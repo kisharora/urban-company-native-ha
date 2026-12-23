@@ -1,0 +1,17 @@
+unlock_door:
+  name: Unlock door
+  description: Approve a pending doorbell remote-unlock request before its countdown expires.
+  fields:
+    entity_id:
+      name: Entity
+      description: Any entity belonging to the Urban Company lock.
+      required: true
+      selector:
+        entity:
+          integration: urbancompany
+    activity_id:
+      name: Activity ID
+      description: The lock activity ID from the doorbell ring event that should be approved.
+      required: true
+      selector:
+        text:

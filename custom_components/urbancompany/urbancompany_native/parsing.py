@@ -1,6 +1,7 @@
 """Decode appliance screens returned by Urban Company."""
 
 import re
+from datetime import datetime
 
 
 def texts(node):
@@ -67,6 +68,16 @@ def lock_history(store: dict) -> list[dict]:
                 "is_ring": bool(re.search(r"door\s*bell", title, re.IGNORECASE)),
             })
     return result
+
+
+def remote_unlock_params(store: dict) -> dict | None:
+    """Read the live "Unlock door" button's request payload, if the request is still pending."""
+    for item in _screen_items(store.get("unlockActions", {})):
+        for cta in item.get("data", {}).get("ctas", []):
+            params = cta.get("onButtonPress", {}).get("data", {}).get("unlockRequestParams", {})
+            if params.get("unlock") == 1:
+                return params
+    return None
 
 
 def lock_summary(store: dict, history: list[dict]) -> dict:
@@ -167,4 +178,84 @@ def purifier_diagnostics(store: dict) -> dict:
         if sep and (field := fields.get(label.strip().lower())):
             key, parse = field
             result[key] = parse(value)
+    return result
+
+
+def purifier_native_details(store: dict) -> dict:
+    """Decode the Native M2 details screen returned by getDetailsScreen.
+
+    This RO model is not reachable through the supply/getScreenDetails
+    screen flow used for locks (it returns HTTP 500 for the device_details
+    screenName); Urban Company instead serves its headline numbers through
+    the growth/getDetailsScreen endpoint with a single flat payload.
+    """
+    result = {}
+
+    for text in texts(store):
+        match = re.search(r"tap water tds is (\d+)\s*ppm", text, re.IGNORECASE)
+        if match:
+            result["tap_tds"] = int(match[1])
+            break
+
+    output_tds = store.get("bigMetricHeader", {}).get("metricData", {}).get("metricKeyText", {}).get("textValue")
+    if isinstance(output_tds, str) and output_tds.isdecimal():
+        result["output_tds"] = int(output_tds)
+
+    week_items = _screen_items(store.get("weekSelector", {}))
+    if week_items:
+        stack_items = _screen_items(week_items[0].get("data", {}).get("textStack", {}))
+        if len(stack_items) >= 2:
+            avg_text = stack_items[1].get("data", {}).get("text")
+            if avg_text:
+                result["consumption_weekly_avg"] = avg_text
+
+    chart_items = _screen_items(store.get("waterConsumptionChart", {}))
+    if len(chart_items) >= 2:
+        days = chart_items[1].get("data", {}).get("chartItems", [])
+        today_index = datetime.now().isoweekday() - 1
+        if 0 <= today_index < len(days):
+            usage = days[today_index].get("yValue", {}).get("waterConsumption")
+            if isinstance(usage, (int, float)):
+                result["daily_usage_liters"] = usage
+
+    return result
+
+
+def _metric_card_label(card: dict) -> str:
+    for item in _screen_items(card):
+        if item.get("type") == "heading":
+            stack = _screen_items(item.get("data", {}).get("adsTextStack", {}))
+            if stack:
+                return stack[0].get("data", {}).get("text", "")
+    return ""
+
+
+def _metric_card_value(card: dict) -> str:
+    for item in _screen_items(card):
+        if item.get("type") == "textStack":
+            for sub in _screen_items(item.get("data", {})):
+                if sub.get("type") == "heading":
+                    return sub.get("data", {}).get("text", "")
+    return ""
+
+
+def purifier_filter_metrics(store: dict) -> dict:
+    """Return membrane efficiency and remaining filter life from the filters screen.
+
+    Reached via a second getScreenDetails call with screenName "filters" -
+    unlike "device_details", this screenName works for the RO_NATIVE_M2 model.
+    """
+    result = {}
+    for card in _screen_items(store.get("m2FilterMetricsGrid", {})):
+        label = _metric_card_label(card).strip().lower()
+        number = _number(_metric_card_value(card))
+        if number is None:
+            continue
+        if label == "membrane":
+            result["ro_membrane_percentage"] = number
+        elif label == "filter life":
+            result["filter_life_months"] = number
+            result["filter_life_percentage"] = round(min(100, number / 24 * 100), 1)
+    return result
+
     return result

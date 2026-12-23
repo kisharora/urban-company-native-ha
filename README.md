@@ -6,8 +6,9 @@ An independent Home Assistant integration and Python client for Urban Company's 
 
 | Device | Home Assistant | Python client |
 | --- | --- | --- |
-| Native Lock Pro | Individual doorbell events, latest visitor photo, battery level and warning, latest recorded entry and member count | Lock diagnostics, recent activity, doorbell history and short-lived visitor clip URLs |
-| Native M2 Pro | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
+| Native Lock Pro | Individual doorbell events, latest visitor photo, battery level and warning, latest recorded entry and member count, remote unlock of a pending doorbell request | Lock diagnostics, recent activity, doorbell history, short-lived visitor clip URLs and remote unlock |
+| Native M2 (`RO_NATIVE_M2`) | TDS readings, filter life and water use | Purifier measurements |
+| Native M2 Pro (`RO_NATIVE_M2_UC`) | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
 
 ## What runs on your Home Assistant host
 
@@ -17,9 +18,10 @@ Home Assistant and the Python client connect directly to Urban Company's cloud. 
 | --- | --- |
 | Lock monitoring and purifier support | Native device ↔ Urban Company cloud ↔ Home Assistant host |
 | Doorbell alerts | Home Assistant host → selected Companion app recipients |
-| Visitor unlock today | A person confirms **Unlock** in the signed-in Urban Company app → Urban Company cloud → lock |
+| Remote unlock | Home Assistant host → Urban Company cloud → lock, using the signed-in integration's own session |
+| Visitor unlock in the Urban Company app | A person confirms **Unlock** in the signed-in Urban Company app → Urban Company cloud → lock |
 
-The Android notification shortcut opens the Urban Company app on the recipient's phone. Home Assistant receives the bell event independently. Each family member's ability to unlock comes from their access to the lock in Urban Company.
+The Android notification shortcut opens the Urban Company app on the recipient's phone, and/or the notification's own **Unlock door** action approves the ring directly from Home Assistant (see [Remote unlock](#remote-unlock)). Home Assistant receives the bell event independently. Each family member's ability to unlock comes from their access to the lock in Urban Company.
 
 ## Install with HACS
 
@@ -38,15 +40,42 @@ For Android recipients who have signed in to Urban Company, enable **Open Urban 
 
 For a custom automation, use a state trigger on the lock's **Doorbell press** event entity and check that its `event_type` is `ring`. Each newly observed press has its own `activity_id` and `occurred_at` attributes. The **Doorbell** binary sensor shows recent activity. The event entity is the trigger to use for repeated presses.
 
-## Remote unlock and device IDs
+## Remote unlock
 
-Urban Company's **Doorbell Connect** gives the signed-in app a time-limited visitor request. In a Native Lock Pro test, the official app opened the latch. A separate unlock attempt from a legacy Home Assistant client received `user_not_authorized` about 1.5 seconds after a fresh ring. A passive capture showed a connection to the same Urban Company host at the app tap. HTTPS kept the request and its authorization encrypted.
+A ring opens a short-lived (~30–45s) visitor request in Urban Company's cloud, approved through the `urbancompany.unlock_door` service:
 
-Home Assistant creates and stores its own client ID at sign-in. Use that ID with the integration's account login. A phone's device ID identifies its app installation. Urban Company decides which operations a signed-in session can perform.
+```yaml
+action: urbancompany.unlock_door
+data:
+  entity_id: event.front_door_native_lock_pro_doorbell_press
+  activity_id: "{{ trigger.to_state.attributes.activity_id }}"
+```
 
-The goal for [direct Home Assistant unlock](https://github.com/kisharora/urban-company-native-ha/issues/1) is for the host to authorize one active visitor request through a supported Urban Company interface, with phones serving as optional alert recipients. **Unlock from Home Assistant** and **Advance Unlock** for a later ring both depend on that authorization. Urban Company documents remote unlock, visitor PINs and lock member management in the official app. [Native Lock Pro documentation](https://www.urbancompany.com/native/smart-locks/pro)
+`entity_id` is any entity on the lock's device. `activity_id` comes from the **Doorbell press** event entity's `activity_id` attribute on the ring being approved. Calling it after the window expires raises an error.
 
-If the built-in lock bell works but a separate home bell never creates a visitor request in the Urban Company app, have the installer verify the Doorbell Connect module, its wiring and its setup. Home Assistant receives the events Urban Company records.
+A common pattern — a notification action button that approves the exact ring it was sent for:
+
+```yaml
+# notification action
+actions:
+  - action: "URBANCOMPANY_UNLOCK_{{ state_attr('event.front_door_native_lock_pro_doorbell_press', 'activity_id') }}"
+    title: Unlock door
+
+# automation handling the tap
+triggers:
+  - trigger: event
+    event_type: mobile_app_notification_action
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.action.startswith('URBANCOMPANY_UNLOCK_') }}"
+actions:
+  - action: urbancompany.unlock_door
+    data:
+      entity_id: event.front_door_native_lock_pro_doorbell_press
+      activity_id: "{{ trigger.event.data.action.replace('URBANCOMPANY_UNLOCK_', '') }}"
+```
+
+[Native Lock Pro documentation](https://www.urbancompany.com/native/smart-locks/pro)
 
 ## Python API
 
@@ -75,7 +104,7 @@ for device in client.discover():
         print(device.name, status.get("water_tank_liters"), "litres in the tank")
 ```
 
-Call `lock_history(device, doorbell_only=True)` to read doorbell activity and `visitor_clip_url(device, activity_id)` to retrieve a short-lived clip URL. Treat that URL as private. Use `set_purifier_preset(device, "glass", 300)` to change a saved dispensing volume.
+Call `lock_history(device, doorbell_only=True)` to read doorbell activity and `visitor_clip_url(device, activity_id)` to retrieve a short-lived clip URL. Treat that URL as private. Use `unlock_door(device, activity_id)` to approve a pending doorbell request before its window expires (raises `UrbanCompanyError` if it already has). Use `set_purifier_preset(device, "glass", 300)` to change a saved dispensing volume.
 
 ## Report an issue
 

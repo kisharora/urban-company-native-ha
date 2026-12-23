@@ -8,15 +8,25 @@ from uuid import uuid4
 
 import requests
 
-from .parsing import lock_history, lock_summary, purifier_details, purifier_diagnostics, texts
+from .parsing import (
+    lock_history,
+    lock_summary,
+    purifier_diagnostics,
+    purifier_filter_metrics,
+    purifier_native_details,
+    remote_unlock_params,
+    texts,
+)
 
 _LOGGER = logging.getLogger(__name__)
 API = "https://www.urbanclap.com/api"
 SCREEN = "/v2/supply/appliances/getScreenDetails"
+DETAILS_SCREEN = "/v2/growth/appliances/getDetailsScreen"
+UNLOCK_DEVICE = "/v2/supply/iotfyWebhooks/unlockDevice"
 MEDIA_HOST = "content.urbancompany.com"
 GLASS_VOLUMES = (250, 300, 350, 400)
 BOTTLE_VOLUMES = (500, 700, 750, 1000)
-PRODUCT_TYPES = {"SMART_LOCK_GEN3": "lock", "RO_NATIVE_M2_UC": "ro"}
+PRODUCT_TYPES = {"SMART_LOCK_GEN3": "lock", "RO_NATIVE_M2_UC": "ro", "RO_NATIVE_M2": "ro"}
 
 
 class UrbanCompanyError(Exception):
@@ -224,16 +234,39 @@ class UrbanCompanyClient:
                 )
         return media_url(url)
 
+    def unlock_door(self, device: Appliance, activity_id: str) -> None:
+        """Approve a pending doorbell remote-unlock request before its window expires."""
+        if device.kind != "lock":
+            raise ValueError("Remote unlock requires a Native lock")
+        if not re.fullmatch(r"[0-9a-fA-F]{24}", activity_id):
+            raise ValueError("Invalid lock activity identifier")
+        data = self._screen(
+            device, "remote_unlock_page", "alerts",
+            userId=device.account_id, customerId=device.account_id, lockActivityId=activity_id,
+        )
+        params = remote_unlock_params(data)
+        if params is None:
+            raise UrbanCompanyError("Remote unlock request has expired or was already handled")
+        result = self._post(UNLOCK_DEVICE, {
+            **params,
+            "city_key": "city_bangalore_v2",
+            "device_id": self.device_id,
+            "device_os": "android",
+            "device_type": "android",
+            "version": "1",
+            "version_code": "737",
+            "version_name": "7.6.98",
+        })
+        if not result.get("success", {}).get("data", {}).get("success"):
+            raise UrbanCompanyError("Urban Company rejected the remote-unlock request")
+
     def purifier_state(self, device: Appliance) -> dict:
         """Get Native M2 telemetry, diagnostics and current dispensing presets."""
         if device.kind != "ro":
             raise ValueError("Purifier status requires a Native RO purifier")
-        data = self._screen(
-            device, "device_details", "details", customerId=device.account_id,
-            userId=device.account_id,
-        )
-        state = purifier_details(data)
-        for read in (self._purifier_diagnostics, self._purifier_presets):
+        data = self._data_store(self._post(DETAILS_SCREEN, {"applianceId": device.id}))
+        state = purifier_native_details(data)
+        for read in (self._purifier_filters, self._purifier_diagnostics, self._purifier_presets):
             try:
                 state.update(read(device))
             except UrbanCompanyAuthError:
@@ -241,6 +274,9 @@ class UrbanCompanyClient:
             except UrbanCompanyError as err:
                 _LOGGER.debug("Additional purifier data unavailable: %s", err)
         return state
+
+    def _purifier_filters(self, device: Appliance) -> dict:
+        return purifier_filter_metrics(self._screen(device, "filters", "details"))
 
     def _purifier_diagnostics(self, device: Appliance) -> dict:
         return purifier_diagnostics(self._screen(device, "diagnostics", "details"))

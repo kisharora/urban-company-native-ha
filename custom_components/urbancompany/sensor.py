@@ -52,6 +52,11 @@ SENSORS = {
             native_unit_of_measurement=PERCENTAGE, state_class=MEASURE,
         ),
         SensorEntityDescription(
+            key="ro_membrane_percentage", name="RO membrane efficiency",
+            native_unit_of_measurement=PERCENTAGE, state_class=MEASURE, entity_category=DIAGNOSTIC,
+        ),
+        SensorEntityDescription(key="consumption_weekly_avg", name="Weekly average consumption", icon="mdi:water"),
+        SensorEntityDescription(
             key="filter_life_months", name="Filter life months",
             native_unit_of_measurement="months", state_class=MEASURE,
         ),
