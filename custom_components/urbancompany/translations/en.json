@@ -2,6 +2,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Connect Urban Company",
+        "description": "Choose how to sign in.",
+        "menu_options": {
+          "phone": "Sign in with phone number",
+          "token": "Enter a token manually"
+        }
+      },
+      "phone": {
         "title": "Sign in to Urban Company",
         "description": "Use the phone number registered with your Urban Company account.",
         "data": {
@@ -14,12 +22,21 @@
         "data": {
           "otp": "Sign-in code"
         }
+      },
+      "token": {
+        "title": "Enter a session token",
+        "description": "Paste an auth token from an already-signed-in Urban Company account. The device ID is optional and only needed if the token is tied to a specific device.",
+        "data": {
+          "auth_token": "Auth token",
+          "device_id": "Device ID (optional)"
+        }
       }
     },
     "error": {
       "invalid_phone": "Enter the phone number registered with your Urban Company account.",
       "otp_failed": "Urban Company could not send the sign-in code.",
       "invalid_otp": "Urban Company rejected the sign-in code.",
+      "invalid_token": "Urban Company rejected this token.",
       "cannot_connect": "Could not connect to Urban Company."
     },
     "abort": {
