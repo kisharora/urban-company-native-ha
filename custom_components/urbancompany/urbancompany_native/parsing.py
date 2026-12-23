@@ -70,6 +70,16 @@ def lock_history(store: dict) -> list[dict]:
     return result
 
 
+def remote_unlock_params(store: dict) -> dict | None:
+    """Read the live "Unlock door" button's request payload, if the request is still pending."""
+    for item in _screen_items(store.get("unlockActions", {})):
+        for cta in item.get("data", {}).get("ctas", []):
+            params = cta.get("onButtonPress", {}).get("data", {}).get("unlockRequestParams", {})
+            if params.get("unlock") == 1:
+                return params
+    return None
+
+
 def lock_summary(store: dict, history: list[dict]) -> dict:
     """Read battery, member count and latest recorded entry."""
     result = {"battery_warning": _battery_warning(store)}

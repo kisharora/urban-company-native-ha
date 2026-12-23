@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from urbancompany_native import Appliance, UrbanCompanyAuthError, UrbanCompanyClient, UrbanCompanyError
 from urbancompany_native.client import media_url
-from urbancompany_native.parsing import lock_history, lock_summary, purifier_details
+from urbancompany_native.parsing import lock_history, lock_summary, purifier_details, remote_unlock_params
 
 
 def widget(text=None):
@@ -93,6 +93,42 @@ class ClientTests(unittest.TestCase):
                 client.set_purifier_preset(purifier, "glass", 3500)
         post.assert_not_called()
 
+    def test_unlock_door_rejects_non_lock_devices_and_malformed_ids(self):
+        client = UrbanCompanyClient("test-session")
+        lock = Appliance("test-lock", "SMART_LOCK_GEN3", "lock", "Lock", "test-account")
+        purifier = Appliance("test-ro", "RO_NATIVE_M2_UC", "ro", "Purifier", "test-account")
+        with patch.object(client, "_post") as post:
+            with self.assertRaises(ValueError):
+                client.unlock_door(purifier, "a" * 24)
+            with self.assertRaises(ValueError):
+                client.unlock_door(lock, "not-a-valid-activity-id")
+        post.assert_not_called()
+
+    def test_unlock_door_sends_the_live_buttons_params_and_app_identity(self):
+        client = UrbanCompanyClient("test-session")
+        lock = Appliance("test-lock", "SMART_LOCK_GEN3", "lock", "Lock", "test-account")
+        activity_id = "a" * 24
+        screen = store({"unlockActions": {"items": [{"data": {"ctas": [
+            {"onButtonPress": {"data": {"unlockRequestParams": {"unlock": 0, "lockActivityId": activity_id}}}},
+            {"onButtonPress": {"data": {"unlockRequestParams": {
+                "unlock": 1, "lockActivityId": activity_id, "udid": "test-udid",
+            }}}},
+        ]}}]}})
+        unlocked = {"success": {"data": {"success": True}}}
+        with patch.object(client, "_post", side_effect=[screen, unlocked]) as post:
+            client.unlock_door(lock, activity_id)
+        sent = post.call_args_list[1].args[1]
+        self.assertEqual(sent["udid"], "test-udid")
+        self.assertEqual(sent["unlock"], 1)
+        self.assertEqual(sent["device_id"], client.device_id)
+
+    def test_unlock_door_raises_once_the_request_window_has_expired(self):
+        client = UrbanCompanyClient("test-session")
+        lock = Appliance("test-lock", "SMART_LOCK_GEN3", "lock", "Lock", "test-account")
+        with patch.object(client, "_post", return_value=store({"unlockActions": {}})):
+            with self.assertRaisesRegex(UrbanCompanyError, "expired"):
+                client.unlock_door(lock, "a" * 24)
+
 
 class ParsingTests(unittest.TestCase):
     def test_doorbells_use_activity_ids_and_keep_server_index_order(self):
@@ -126,6 +162,16 @@ class ParsingTests(unittest.TestCase):
         result = lock_history({"activity_1_0_0": activity("Doorbell Rung")})
         self.assertIsNone(result[0]["id"])
         self.assertIsNone(result[0]["occurred_at"])
+
+    def test_remote_unlock_params_prefers_the_unlock_button_and_handles_expiry(self):
+        ignore_params = {"unlock": 0, "remoteUnlockActionType": "remote_unlock_rejected"}
+        unlock_params = {"unlock": 1, "remoteUnlockActionType": "remote_unlock_accepted", "udid": "test-udid"}
+        active = {"unlockActions": {"items": [{"data": {"ctas": [
+            {"onButtonPress": {"data": {"unlockRequestParams": ignore_params}}},
+            {"onButtonPress": {"data": {"unlockRequestParams": unlock_params}}},
+        ]}}]}}
+        self.assertEqual(remote_unlock_params(active), unlock_params)
+        self.assertIsNone(remote_unlock_params({"unlockActions": {}}))
 
     def test_purifier_grid_preserves_label_positions_and_zero(self):
         def group(*items):
