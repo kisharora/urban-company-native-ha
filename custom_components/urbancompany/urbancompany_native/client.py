@@ -67,8 +67,11 @@ class UrbanCompanyClient:
         headers = {
             "Accept": "application/json",
             "Accept-Language": "en-IN",
-            "User-Agent": "urban-company-native-ha",
+            "User-Agent": "okhttp/4.12.0",
             "X-device-id": self.device_id,
+            "X-device-os": "android",
+            "X-version-name": "7.6.98",
+            "X-version-code": "737",
             "x-brand-key": "urbanCompany",
         }
         if self.auth_token:
@@ -99,12 +102,25 @@ class UrbanCompanyClient:
         phone = re.sub(r"[ ()-]", "", phone)
         if not re.fullmatch(r"\+?[0-9]{10,15}", phone):
             raise ValueError("Enter the phone number registered with Urban Company")
+        if phone.startswith("+91") and len(phone) == 13:
+            isd_code, phone_wo_isd, country_id = "+91", phone[3:], "IND"
+        elif phone.startswith("+"):
+            isd_code, phone_wo_isd, country_id = phone[:-10], phone[-10:], "IND"
+        elif len(phone) == 12 and phone.startswith("91"):
+            isd_code, phone_wo_isd, country_id = "+91", phone[2:], "IND"
+        else:
+            isd_code, phone_wo_isd, country_id = "+91", phone, "IND"
         return {
-            "phone": phone,
+            "phone": {
+                "isd_code": isd_code,
+                "phone_wo_isd": phone_wo_isd,
+            },
+            "country_id": country_id,
             "device_id": self.device_id,
-            "version_name": "7.6.74",
-            "version_code": "713",
+            "version_name": "7.6.98",
+            "version_code": "737",
             "device_os": "android",
+            "device_type": "mobile",
             "version": 1,
         }
 
@@ -124,8 +140,16 @@ class UrbanCompanyClient:
             raise UrbanCompanyAuthError("Urban Company rejected the sign-in code") from None
 
         data = result.get("data") or {}
-        token = data.get("token") or result.get("token") or (data.get("user") or {}).get("token")
+        if not data and isinstance(result.get("success"), dict):
+            data = result["success"].get("data") or {}
+        token = (
+            data.get("token")
+            or data.get("access_token")
+            or result.get("token")
+            or (data.get("user") or {}).get("token")
+        )
         if not isinstance(token, str) or not token:
+            _LOGGER.warning("Urban Company login response keys: %s / data keys: %s", list(result.keys()), list(data.keys()) if isinstance(data, dict) else type(data).__name__)
             raise UrbanCompanyAuthError("Urban Company did not accept the sign-in code")
         self.auth_token = token
         return token

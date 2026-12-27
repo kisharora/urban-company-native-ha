@@ -56,9 +56,26 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(token, "test-session")
         for call in post.call_args_list:
             self.assertEqual(call.kwargs["json"]["device_id"], client.device_id)
+            self.assertEqual(
+                call.kwargs["json"]["phone"],
+                {"isd_code": "+91", "phone_wo_isd": "0000000000"},
+            )
+            self.assertEqual(call.kwargs["json"]["country_id"], "IND")
+            self.assertEqual(call.kwargs["json"]["device_type"], "mobile")
+            self.assertEqual(call.kwargs["headers"]["X-device-os"], "android")
+            self.assertEqual(call.kwargs["headers"]["X-version-name"], "7.6.98")
+            self.assertEqual(call.kwargs["headers"]["X-version-code"], "737")
             self.assertNotIn("X-client-key", call.kwargs["headers"])
             self.assertNotIn("Authorization", call.kwargs["headers"])
             self.assertFalse(call.kwargs["allow_redirects"])
+
+    def test_login_accepts_token_in_success_data_envelope(self):
+        client = UrbanCompanyClient()
+        reply = Mock(status_code=200)
+        reply.json.return_value = {"success": {"data": {"access_token": "env-session"}}}
+        with patch("urbancompany_native.client.requests.post", return_value=reply):
+            token = client.login_with_otp("0000000000", "012345")
+        self.assertEqual(token, "env-session")
 
     def test_rejected_session_errors_do_not_include_response_body(self):
         client = UrbanCompanyClient("test-session")
