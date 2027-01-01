@@ -2,10 +2,32 @@
 
 import time
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
+from homeassistant.helpers.entity import EntityCategory
 
 from .const import RING_MAX_AGE
 from .coordinator import ApplianceCoordinator, ApplianceEntity
+from .urbancompany_native.client import GEN4_LOCK
+
+DIAGNOSTIC = EntityCategory.DIAGNOSTIC
+GEN4_SENSORS = (
+    BinarySensorEntityDescription(key="door_open", name="Door", device_class=BinarySensorDeviceClass.DOOR),
+    BinarySensorEntityDescription(
+        key="online", name="Online", device_class=BinarySensorDeviceClass.CONNECTIVITY, entity_category=DIAGNOSTIC,
+    ),
+    *(
+        BinarySensorEntityDescription(key=key, name=name, icon=icon, entity_category=DIAGNOSTIC)
+        for key, name, icon in (
+            ("do_not_disturb", "Do not disturb scheduled", "mdi:bell-sleep"),
+            ("access_request", "Access request pending", "mdi:account-question"),
+            ("home_doorbell", "Home doorbell connected", "mdi:doorbell"),
+        )
+    ),
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
@@ -16,6 +38,24 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
         if coordinator.device.kind == "lock"
         for entity in (NativeRingSensor(coordinator), NativeBatterySensor(coordinator))
     )
+    async_add_entities(
+        NativeStatusSensor(coordinator, desc)
+        for coordinator in entry.runtime_data.values()
+        if coordinator.device.model == GEN4_LOCK
+        for desc in GEN4_SENSORS
+    )
+
+
+class NativeStatusSensor(ApplianceEntity, BinarySensorEntity):
+    """Report one status or setting from a Lock Ultra."""
+
+    def __init__(self, coordinator: ApplianceCoordinator, desc: BinarySensorEntityDescription) -> None:
+        super().__init__(coordinator, f"uc_status_{coordinator.device.id}_{desc.key}")
+        self.entity_description = desc
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.data.get(self.entity_description.key)
 
 
 class NativeBatterySensor(ApplianceEntity, BinarySensorEntity):

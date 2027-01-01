@@ -3,9 +3,17 @@
 import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import CONF_AUTH_TOKEN, CONF_DEVICE_ID, CONF_PHONE, DOMAIN
+from .const import (
+    CONF_ALLOW_UNLOCK,
+    CONF_AUTH_TOKEN,
+    CONF_DEVICE_ID,
+    CONF_PHONE,
+    CONF_UNLOCK_PIN,
+    DOMAIN,
+)
 from .urbancompany_native import UrbanCompanyAuthError, UrbanCompanyClient, UrbanCompanyError
 
 
@@ -13,6 +21,12 @@ class UrbanCompanyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle initial sign-in and reauthentication."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        """Let the owner decide whether Home Assistant may open the door."""
+        return UrbanCompanyOptionsFlow()
 
     def __init__(self) -> None:
         self._client = UrbanCompanyClient()
@@ -79,6 +93,34 @@ class UrbanCompanyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="otp",
             data_schema=vol.Schema({
                 vol.Required("otp"): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
+                ),
+            }),
+            errors=errors,
+        )
+
+
+class UrbanCompanyOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Allow unlocking only together with a PIN."""
+
+    async def async_step_init(self, user_input=None):
+        """Edit door access."""
+        errors = {}
+        if user_input is not None:
+            pin = user_input.get(CONF_UNLOCK_PIN, "")
+            if not user_input[CONF_ALLOW_UNLOCK]:
+                return self.async_create_entry(data={CONF_ALLOW_UNLOCK: False})
+            if pin.isascii() and pin.isdecimal() and 4 <= len(pin) <= 8:
+                return self.async_create_entry(data={CONF_ALLOW_UNLOCK: True, CONF_UNLOCK_PIN: pin})
+            errors[CONF_UNLOCK_PIN] = "invalid_pin"
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_ALLOW_UNLOCK, default=self.config_entry.options.get(CONF_ALLOW_UNLOCK, False),
+                ): selector.BooleanSelector(),
+                vol.Optional(CONF_UNLOCK_PIN): selector.TextSelector(
                     selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
                 ),
             }),
