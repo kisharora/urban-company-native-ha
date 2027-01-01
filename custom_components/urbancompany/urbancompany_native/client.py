@@ -8,15 +8,45 @@ from uuid import uuid4
 
 import requests
 
-from .parsing import lock_history, lock_summary, purifier_details, purifier_diagnostics, texts
+from .parsing import (
+    gen4_lock_alerts,
+    gen4_lock_history,
+    gen4_lock_members,
+    gen4_lock_summary,
+    gen4_lock_user,
+    gen4_motion,
+    gen4_notifications,
+    gen4_unlock_methods,
+    gen4_visitor_codes,
+    gen4_volume,
+    gen4_wifi,
+    lock_history,
+    lock_summary,
+    purifier_details,
+    purifier_diagnostics,
+    texts,
+)
 
 _LOGGER = logging.getLogger(__name__)
 API = "https://www.urbanclap.com/api"
 SCREEN = "/v2/supply/appliances/getScreenDetails"
+GEN4_LOCK = "SMART_LOCK_GEN4_ULTRA"
+GEN4_SETTINGS = (
+    ("settings", "wifi_details_bottomsheet", gen4_wifi),
+    ("settings", "lock_volume_settings_page", gen4_volume),
+    ("settings", "motion_detection_sensitivity_page", gen4_motion),
+    ("settings", "notification_management_page", gen4_notifications),
+    ("visitor_code", "visitor_code_list_page", gen4_visitor_codes),
+)
+GEN4_LOCK_SCREEN = "/v2/appliance-gateway/presentation/lock/getScreen"
 MEDIA_HOST = "content.urbancompany.com"
 GLASS_VOLUMES = (250, 300, 350, 400)
 BOTTLE_VOLUMES = (500, 700, 750, 1000)
-PRODUCT_TYPES = {"SMART_LOCK_GEN3": "lock", "RO_NATIVE_M2_UC": "ro"}
+PRODUCT_TYPES = {
+    "SMART_LOCK_GEN3": "lock",
+    GEN4_LOCK: "lock",
+    "RO_NATIVE_M2_UC": "ro",
+}
 
 
 class UrbanCompanyError(Exception):
@@ -62,6 +92,7 @@ class UrbanCompanyClient:
     def __init__(self, auth_token: str | None = None, device_id: str | None = None):
         self.auth_token = auth_token
         self.device_id = device_id or uuid4().hex[:16]
+        self._lock_users: dict[str, str] = {}
 
     def _post(self, path: str, payload: dict) -> dict:
         headers = {
@@ -161,6 +192,9 @@ class UrbanCompanyClient:
         store = data.get("dataStore") if isinstance(data, dict) else None
         if not isinstance(store, dict):
             raise UrbanCompanyError("Missing Urban Company screen data")
+        # A notice replaces the whole screen, so its absent readings are not real.
+        if "message_id" in store and set(store) <= {"header_id", "message_id"}:
+            raise UrbanCompanyError("Urban Company showed a notice instead of appliance data")
         return store
 
     def discover(self) -> list[Appliance]:
@@ -168,7 +202,11 @@ class UrbanCompanyClient:
         if not self.auth_token:
             raise UrbanCompanyAuthError("Sign in before discovering appliances")
 
-        data = self._data_store(self._post("/v2/growth/appliances/getHomeScreen", {}))
+        result = self._post("/v2/growth/appliances/getHomeScreen", {})
+        data = self._data_store(result)
+        # Some device cards omit the account ID; the screen's own event carries it.
+        event = result["success"]["data"].get("event") or {}
+        customer_id = (event.get("load") or {}).get("customer_id")
         items = data.get("deviceCardID", {}).get("items", [])
         appliances = {}
         for item in items:
@@ -180,7 +218,7 @@ class UrbanCompanyClient:
             appliance_id = params.get("applianceId")
             model = params.get("applianceType")
             kind = PRODUCT_TYPES.get(model)
-            account_id = params.get("userId") or params.get("customerId")
+            account_id = params.get("userId") or params.get("customerId") or customer_id
             if not kind or not all(isinstance(value, str) and value for value in (appliance_id, account_id)):
                 continue
             labels = list(texts(item.get("data", {})))
@@ -199,10 +237,80 @@ class UrbanCompanyClient:
             **fields,
         }))
 
+    def _gen4_screen(self, device: Appliance, flow: str, name: str, **fields) -> dict:
+        """Get a screen from the gateway that serves newer locks."""
+        if device.model != GEN4_LOCK:
+            raise ValueError("This reading requires a Native Lock Ultra")
+        return self._data_store(self._post(GEN4_LOCK_SCREEN, {
+            "applianceId": device.id,
+            "applianceType": device.model,
+            "flowType": flow,
+            "screenName": name,
+            **fields,
+        }))
+
+    def _gen4_details(self, device: Appliance) -> dict:
+        data = self._gen4_screen(device, "device_details", "device_details")
+        if user_id := gen4_lock_user(data):
+            self._lock_users[device.id] = user_id
+        return data
+
+    def lock_alerts(self, device: Appliance) -> list[dict]:
+        """Return a Lock Ultra's recent security alerts, newest first."""
+        alerts = gen4_lock_alerts(
+            self._gen4_screen(device, "alerts", "alert_history_page", deviceType="LOCK"),
+        )
+        return [{**alert, "image": media_url(alert["image"])} for alert in alerts]
+
+    def lock_settings(self, device: Appliance) -> dict:
+        """Return a Lock Ultra's settings and members, omitting unavailable screens."""
+        result = {}
+        for flow, name, parse in GEN4_SETTINGS:
+            try:
+                result.update(parse(self._gen4_screen(device, flow, name, deviceType="LOCK")))
+            except UrbanCompanyAuthError:
+                raise
+            except UrbanCompanyError as err:
+                _LOGGER.debug("Lock screen %s unavailable: %s", name, err)
+        try:
+            members = gen4_lock_members(
+                self._gen4_screen(device, "user_management", "users_list_page"),
+            )
+        except UrbanCompanyAuthError:
+            raise
+        except UrbanCompanyError as err:
+            _LOGGER.debug("Lock members unavailable: %s", err)
+            return result
+        for member in members:
+            user_id = member.pop("id")
+            try:
+                member["unlock_methods"] = gen4_unlock_methods(self._gen4_screen(
+                    device, "user_management", "unlock_methods_page", lockUserId=user_id,
+                ))
+            except UrbanCompanyAuthError:
+                raise
+            except UrbanCompanyError as err:
+                _LOGGER.debug("Lock member access unavailable: %s", err)
+        result["members"] = members
+        return result
+
     def lock_history(self, device: Appliance, *, doorbell_only: bool = False) -> list[dict]:
         """Return recent lock activity, optionally restricted to doorbell presses."""
         if device.kind != "lock":
             raise ValueError("Lock history requires a Native lock")
+        if device.model == GEN4_LOCK:
+            if device.id not in self._lock_users:
+                self._gen4_details(device)
+            user_id = self._lock_users.get(device.id)
+            if not user_id:
+                raise UrbanCompanyError("Missing Urban Company lock member")
+            history = [
+                {**event, "image": media_url(event["image"])}
+                for event in gen4_lock_history(self._gen4_screen(
+                    device, "alerts", "unlock_history", deviceType="LOCK", lockUserId=user_id,
+                ))
+            ]
+            return [event for event in history if event["is_ring"] or not doorbell_only]
         data = self._screen(
             device, "unlock_logs_page", "alerts", unlockLogsEnumIndex=int(doorbell_only),
         )
@@ -212,14 +320,22 @@ class UrbanCompanyClient:
         """Get current lock diagnostics, recent entry activity and doorbell events."""
         if device.kind != "lock":
             raise ValueError("Lock status requires a Native lock")
-        data = self._screen(
-            device, "device_details", "details",
-            userId=device.account_id, customerId=device.account_id,
-        )
-        state = lock_summary(data, self.lock_history(device))
+        if device.model == GEN4_LOCK:
+            data = self._gen4_details(device)
+            history = gen4_lock_history(data)
+            state = gen4_lock_summary(data, history)
+            state["recent_activity"] = history
+            rings = history
+        else:
+            data = self._screen(
+                device, "device_details", "details",
+                userId=device.account_id, customerId=device.account_id,
+            )
+            state = lock_summary(data, self.lock_history(device))
+            rings = self.lock_history(device, doorbell_only=True)
         state["doorbell_events"] = [
             {**event, "image": media_url(event["image"])}
-            for event in self.lock_history(device, doorbell_only=True)
+            for event in rings
             if event["is_ring"] and event["id"] and event["occurred_at"] is not None
         ]
         state["doorbell_events"].sort(
@@ -231,6 +347,8 @@ class UrbanCompanyClient:
         """Return a short-lived private video URL for an activity on this lock."""
         if device.kind != "lock":
             raise ValueError("Visitor clips require a Native lock")
+        if device.model == GEN4_LOCK:
+            raise ValueError("Native Lock Ultra records visitor photos, not clips")
         if not re.fullmatch(r"[0-9a-fA-F]{24}", activity_id):
             raise ValueError("Invalid lock activity identifier")
         data = self._screen(

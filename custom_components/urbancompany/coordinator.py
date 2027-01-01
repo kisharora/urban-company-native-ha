@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+import time
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -10,10 +11,19 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
+from .urbancompany_native.client import GEN4_LOCK
 from .urbancompany_native import Appliance, UrbanCompanyAuthError, UrbanCompanyClient, UrbanCompanyError
 
 _LOGGER = logging.getLogger(__name__)
-MODELS = {"lock": "Native Lock Pro", "ro": "Native M2 Water Purifier"}
+MODELS = {
+    "SMART_LOCK_GEN3": "Native Lock Pro",
+    "SMART_LOCK_GEN4_ULTRA": "Native Lock Ultra",
+    "RO_NATIVE_M2_UC": "Native M2 Water Purifier",
+}
+
+
+ACTIVITY_INTERVAL = 30
+SETTINGS_INTERVAL = 600
 
 
 class ApplianceCoordinator(DataUpdateCoordinator[dict]):
@@ -30,20 +40,66 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"Urban Company {MODELS[device.kind]}",
+            name=f"Urban Company {MODELS[device.model]}",
             update_interval=timedelta(seconds=10 if device.kind == "lock" else 60),
         )
         self.client = client
         self.device = device
+        self._extra: dict = {}
+        self._due = {"activity": 0.0, "settings": 0.0}
 
     async def _async_update_data(self) -> dict:
-        read = self.client.lock_state if self.device.kind == "lock" else self.client.purifier_state
+        if self.device.model == GEN4_LOCK:
+            read = self._read_gen4
+        elif self.device.kind == "lock":
+            read = self.client.lock_state
+        else:
+            read = self.client.purifier_state
         try:
             return await self.hass.async_add_executor_job(read, self.device)
         except UrbanCompanyAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except UrbanCompanyError as err:
             raise UpdateFailed(str(err)) from err
+
+
+    def _read_gen4(self, device: Appliance) -> dict:
+        """Read the main screen every time and slower-changing screens less often."""
+        state = self.client.lock_state(device)
+        now = time.monotonic()
+        for name, interval, read in (
+            ("activity", ACTIVITY_INTERVAL, self._read_activity),
+            ("settings", SETTINGS_INTERVAL, self.client.lock_settings),
+        ):
+            if now < self._due[name]:
+                continue
+            self._due[name] = now + interval
+            try:
+                self._extra.update(read(device))
+            except UrbanCompanyAuthError:
+                raise
+            except UrbanCompanyError as err:
+                _LOGGER.debug("Lock %s unavailable: %s", name, err)
+
+        # The main screen lists only three activities, so keep rings from the full history.
+        extra = dict(self._extra)
+        rings = {event["id"]: event for event in extra.pop("rings", [])}
+        rings.update({event["id"]: event for event in state["doorbell_events"]})
+        state["doorbell_events"] = sorted(
+            rings.values(), key=lambda event: (event["occurred_at"], event["id"]), reverse=True,
+        )
+        return {**state, **extra}
+
+    def _read_activity(self, device: Appliance) -> dict:
+        history = self.client.lock_history(device)
+        return {
+            "alerts": self.client.lock_alerts(device),
+            "history": history,
+            "rings": [
+                event for event in history
+                if event["is_ring"] and event["id"] and event["occurred_at"] is not None
+            ],
+        }
 
 
 class ApplianceEntity(CoordinatorEntity[ApplianceCoordinator]):
@@ -59,6 +115,6 @@ class ApplianceEntity(CoordinatorEntity[ApplianceCoordinator]):
             identifiers={(DOMAIN, device.id)},
             name=device.name,
             manufacturer="Urban Company",
-            model=MODELS[device.kind],
+            model=MODELS[device.model],
             model_id=device.model,
         )

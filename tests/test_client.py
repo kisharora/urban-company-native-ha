@@ -27,7 +27,11 @@ def store(data):
 class ClientTests(unittest.TestCase):
     def test_discovery_scopes_devices_to_account_fields(self):
         cards = []
-        for model, key in (("SMART_LOCK_GEN3", "userId"), ("RO_NATIVE_M2_UC", "customerId")):
+        for model, key in (
+            ("SMART_LOCK_GEN3", "userId"),
+            ("SMART_LOCK_GEN4_ULTRA", "userId"),
+            ("RO_NATIVE_M2_UC", "customerId"),
+        ):
             cards.append({"data": {"items": [{"data": {
                 "tapAction": {"data": {"params": {
                     key: "test-account", "applianceId": f"{model}-test", "applianceType": model,
@@ -43,8 +47,158 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(client.device_id), 16)
         with patch.object(client, "_post", return_value=store({"deviceCardID": {"items": cards}})):
             devices = client.discover()
-        self.assertEqual([d.kind for d in devices], ["lock", "ro"])
+        self.assertEqual([d.kind for d in devices], ["lock", "lock", "ro"])
         self.assertTrue(all(d.account_id == "test-account" for d in devices))
+
+    def test_discovery_uses_the_screen_account_when_a_card_omits_it(self):
+        home = store({"deviceCardID": {"items": [{"data": {"items": [{"data": {
+            "tapAction": {"data": {"params": {
+                "applianceId": "ultra-test", "applianceType": "SMART_LOCK_GEN4_ULTRA",
+            }}},
+        }}]}}]}})
+        client = UrbanCompanyClient("test-session")
+        with patch.object(client, "_post", return_value=home):
+            self.assertEqual(client.discover(), [])
+            home["success"]["data"]["event"] = {"load": {"customer_id": "test-account"}}
+            devices = client.discover()
+        self.assertEqual([(d.id, d.account_id) for d in devices], [("ultra-test", "test-account")])
+
+    def test_notice_screen_is_an_error_instead_of_empty_readings(self):
+        client = UrbanCompanyClient("test-session")
+        notice = store({"header_id": {}, "message_id": {"textStackItems": [widget("Notice")]}})
+        for model in ("SMART_LOCK_GEN3", "SMART_LOCK_GEN4_ULTRA"):
+            lock = Appliance("lock-test", model, "lock", "Lock", "test-account")
+            with self.subTest(model), patch.object(client, "_post", return_value=notice):
+                with self.assertRaises(UrbanCompanyError):
+                    client.lock_state(lock)
+
+    def test_gen4_lock_reads_the_gateway_details_screen(self):
+        def row(label, value, detail, **params):
+            return {"textStack": {"items": [
+                {"data": {"labelText": label, "valueText": value}}, widget(detail),
+            ]}, "media": {
+                "media": {"props": {"remoteSrcExternal": {"url": "https://content.urbancompany.com/a.jpg"}}},
+                "tapAction": {"data": {"nextPageConfigs": {"initData": params}}},
+            }}
+
+        def tile(screen, **params):
+            return {"tapAction": {"data": {"initData": {"screenName": screen, **params}}}}
+
+        screen = store({
+            "header": {"items": [{"data": {"textStack": {"items": [{"data": {"tags": [
+                {"text": " Online "}, {"content": {"textValue": " 88%"}},
+            ]}}]}}}]},
+            "battery_alert_card": {"widgetState": "hidden"},
+            "members_card": {"items": [
+                tile("user_profile_page", lockUserId="a"), tile("user_profile_page", lockUserId="b"),
+                tile("user_addition_page"),
+            ]},
+            "unlock_history_preview_card": {"items": [
+                row("Fingerprint unlock", "8:25 PM", "by Test Member"),
+                row(
+                    "Lock bell rung", "8:20 PM", "Unlocked by Other Member", lockActivityId="ring-1",
+                    triggeredAt="Sun Jun 15 2025 15:06:40 GMT+0000 (Coordinated Universal Time)",
+                ),
+            ]},
+        })
+        client = UrbanCompanyClient("test-session")
+        lock = Appliance("lock-test", "SMART_LOCK_GEN4_ULTRA", "lock", "Lock", "test-account")
+        with patch.object(client, "_post", return_value=screen) as post:
+            state = client.lock_state(lock)
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[0], "/v2/appliance-gateway/presentation/lock/getScreen")
+        self.assertEqual(state["battery"], 88)
+        self.assertFalse(state["battery_warning"])
+        self.assertEqual(state["members_count"], 2)
+        self.assertEqual(state["last_unlocked_by"], "Test Member")
+        self.assertEqual(state["last_unlock_method"], "Fingerprint")
+        self.assertEqual(state["last_unlock_time"], "8:25 PM")
+        self.assertEqual([e["id"] for e in state["doorbell_events"]], ["ring-1"])
+        self.assertEqual(state["doorbell_events"][0]["occurred_at"], 1750000000)
+
+    def test_gen4_status_settings_alerts_and_history(self):
+        def item(*labels, **data):
+            return {"data": {"textStack": {"items": [widget(label) for label in labels]}, **data}}
+
+        def toggle(value):
+            return {"props": {"toggleState": value}}
+
+        alert_id = "65000000" + "0" * 16
+        photo = {"remoteSrcExternal": {"url": "https://content.urbancompany.com/a.jpg"}}
+        screens = {
+            "device_details": {
+                "header": widget(" Offline "),
+                "appliance_details_card": {"items": [widget("Lock"), widget("Door is opened")]},
+                "appliance_settings_card": {"items": [
+                    {"items": [toggle(True), widget("Child lock")]},
+                    {"items": [widget("On"), widget("High-security")]},
+                    {"items": [widget("Off"), widget("Do not disturb")]},
+                ]},
+                "device_access_request_single_card": {"widgetState": "visible"},
+                "setup_card": {"widgetState": "visible", "x": {"screenName": "doorbell_pairing_page"}},
+                "link": {"screenName": "unlock_history", "lockUserId": "me"},
+            },
+            "unlock_history": {
+                "timeline_section_a_header": widget("Yesterday"),
+                "timeline_section_a_timeline": {"items": [{"textStack": {"items": [
+                    {"data": {"labelText": "Face unlock", "valueText": "   9:00 AM"}},
+                    {"data": {"textValue": "by { `Test Member` <textType:small-ul;colorToken:grey-60/> }"}},
+                ]}}]},
+            },
+            "alert_history_page": {"alertHistoryCard_10": {"items": [
+                item("CRITICAL", "Intruder Alert", "9:00 AM", media=photo, tap={"lockAlertId": alert_id}),
+            ]}},
+            "wifi_details_bottomsheet": {"bottomSheetCard": [
+                widget("{ `Wi-Fi: ` <textType:body-reg/> }Home"),
+                widget("{ `Network strength: ` <textType:body-reg/> }Medium"),
+            ]},
+            "lock_volume_settings_page": {
+                "helperDataStore": {"apiRequestParams": {"volumeLevel": "HIGH", "muteActive": False}},
+            },
+            "motion_detection_sensitivity_page": {"sensitivityOptionsCard": {"items": [
+                item("High sensitivity", rightItem={"props": {"isSelected": True}}),
+                item("Medium", rightItem={"props": {"isSelected": False}}),
+            ]}},
+            "visitor_code_list_page": {"visitor_code_list_empty_state_card": {"widgetState": "visible"}},
+            "users_list_page": {"usersListCard": {"items": [
+                item("A", "App access", rightItem=widget("PERMANENT"), tap={"lockUserId": "a"}),
+                item("B", rightItem=widget("PERMANENT"), tap={"lockUserId": "b"}),
+            ]}},
+        }
+
+        def post(_path, payload):
+            name = payload["screenName"]
+            if name == "unlock_methods_page" and payload["lockUserId"] == "a":
+                return store({"unlockMethodsCard": {"items": [item("Face", "2 added"), item("PIN")]}})
+            if name not in screens:
+                raise UrbanCompanyError("Unavailable")
+            return store(screens[name])
+
+        client = UrbanCompanyClient("test-session")
+        lock = Appliance("lock-test", "SMART_LOCK_GEN4_ULTRA", "lock", "Lock", "test-account")
+        with patch.object(client, "_post", side_effect=post):
+            state = client.lock_state(lock)
+            history = client.lock_history(lock)
+            alerts = client.lock_alerts(lock)
+            settings = client.lock_settings(lock)
+        for key, expected in {
+            "online": False, "door_open": True, "child_lock": True, "high_security": True,
+            "do_not_disturb": False, "access_request": True, "home_doorbell": False,
+        }.items():
+            self.assertIs(state[key], expected, key)
+        self.assertEqual((history[0]["day"], history[0]["detail"]), ("Yesterday", "9:00 AM • by Test Member"))
+        self.assertEqual(
+            (alerts[0]["title"], alerts[0]["severity"], alerts[0]["occurred_at"], alerts[0]["image"]),
+            ("Intruder Alert", "critical", 0x65000000, "https://content.urbancompany.com/a.jpg"),
+        )
+        self.assertEqual(settings, {
+            "wifi_network": "Home", "wifi_signal": "Medium", "volume": "High", "muted": False,
+            "motion_sensitivity": "High", "visitor_codes": False,
+            "members": [
+                {"name": "A", "membership": "permanent", "app_access": True, "unlock_methods": {"face": 2, "pin": 0}},
+                {"name": "B", "membership": "permanent", "app_access": False},
+            ],
+        })
 
     def test_otp_request_and_login_do_not_use_a_shared_key(self):
         client = UrbanCompanyClient()
