@@ -22,14 +22,7 @@ GEN4_SENSORS = (
     *(
         BinarySensorEntityDescription(key=key, name=name, icon=icon, entity_category=DIAGNOSTIC)
         for key, name, icon in (
-            ("child_lock", "Child lock", "mdi:account-child"),
-            ("high_security", "High security mode", "mdi:shield-lock"),
-            ("do_not_disturb", "Do not disturb", "mdi:bell-sleep"),
-            ("muted", "Lock muted", "mdi:volume-off"),
-            ("lurker_alarm", "Lurker alarm", "mdi:account-alert"),
-            ("personalised_greetings", "Personalised greetings", "mdi:hand-wave"),
-            ("member_entry_notifications", "Member entry notifications", "mdi:bell-ring"),
-            ("visitor_codes", "Visitor codes created", "mdi:form-textbox-password"),
+            ("do_not_disturb", "Do not disturb scheduled", "mdi:bell-sleep"),
             ("access_request", "Access request pending", "mdi:account-question"),
             ("home_doorbell", "Home doorbell connected", "mdi:doorbell"),
         )

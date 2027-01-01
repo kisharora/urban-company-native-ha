@@ -78,10 +78,6 @@ GEN4_SENSORS = (
     SensorEntityDescription(
         key="wifi_signal", name="Wi-Fi strength", icon="mdi:wifi-strength-2", entity_category=DIAGNOSTIC,
     ),
-    SensorEntityDescription(key="volume", name="Lock volume", icon="mdi:volume-high", entity_category=DIAGNOSTIC),
-    SensorEntityDescription(
-        key="motion_sensitivity", name="Motion sensitivity", icon="mdi:motion-sensor", entity_category=DIAGNOSTIC,
-    ),
 )
 
 
@@ -101,6 +97,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             NativeActivitySensor(coordinator),
             NativeAlertSensor(coordinator),
             NativeMembersSensor(coordinator),
+            NativeVisitorCodesSensor(coordinator),
         )
     )
 
@@ -194,3 +191,23 @@ class NativeMembersSensor(ApplianceEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         return {"members": self.coordinator.data.get("members") or []}
+
+
+class NativeVisitorCodesSensor(ApplianceEntity, SensorEntity):
+    """Count active visitor codes and describe them without revealing them."""
+
+    _attr_name = "Active visitor codes"
+    _attr_icon = "mdi:form-textbox-password"
+    _unrecorded_attributes = frozenset({"visitor_codes"})
+
+    def __init__(self, coordinator: ApplianceCoordinator) -> None:
+        super().__init__(coordinator, f"uc_sensor_{coordinator.device.id}_visitor_codes")
+
+    @property
+    def native_value(self) -> int | None:
+        codes = self.coordinator.data.get("visitor_codes")
+        return None if codes is None else len(codes)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"visitor_codes": self.coordinator.data.get("visitor_codes") or []}

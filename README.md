@@ -7,7 +7,7 @@ An independent Home Assistant integration and Python client for Urban Company's 
 | Device | Home Assistant | Python client |
 | --- | --- | --- |
 | Native Lock Pro | Individual doorbell events, latest visitor photo, battery level and warning, latest recorded entry and member count | Lock diagnostics, recent activity, doorbell history and short-lived visitor clip URLs |
-| Native Lock Ultra (experimental) | Everything listed for Native Lock Pro, plus door and online status, door activity, security alerts with photos, members and their unlock methods, Wi-Fi, volume, motion sensitivity and the state of each lock setting | `lock_state`, `lock_history`, `lock_alerts` and `lock_settings`. This lock records photos, not clips |
+| Native Lock Ultra (experimental) | Everything listed for Native Lock Pro, plus door and online status, door activity, security alerts with photos, members and their unlock methods, Wi-Fi details, controls for each lock setting, visitor codes and optional PIN-protected unlocking | `lock_state`, `lock_history`, `lock_alerts` and `lock_settings`. This lock records photos, not clips |
 | Native M2 Pro | TDS readings when reported, tank level and volume, filter life, water use, diagnostics and dispensing presets | Purifier measurements, diagnostics and dispensing presets |
 
 ## What runs on your Home Assistant host
@@ -42,6 +42,23 @@ For a custom automation, use a state trigger on the lock's **Doorbell press** ev
 ## Native Lock Ultra updates
 
 Door status, battery and the latest activities refresh every 10 seconds, full history and security alerts every 30 seconds, and settings and members every 10 minutes. Use the **Security alert** event entity to automate on new alerts. Its `title` attribute holds the alert name. The **Last activity**, **Last alert** and **Members** sensors list details in their attributes, which include members' names.
+
+A live connection to Urban Company, signed in with your own session, reports the door opening between refreshes. If it is unavailable, the integration keeps polling.
+
+## Native Lock Ultra controls
+
+| Control | Entity |
+| --- | --- |
+| Child lock, high security mode, mute, lurker alarm, personalised greetings, member entry notifications | Switches |
+| Do not disturb | Switch. Turning it on adds an all-day, every-day schedule and turning it off removes that schedule. Schedules made in the app are left alone |
+| Volume | Slider from 0 to 100. The lock has four levels, so the value moves to the nearest of 0 (muted), 34, 67 and 100 |
+| Motion sensitivity | Low, Medium or High |
+| Unlock | Lock entity, off until you allow it |
+| Visitor codes | `urbancompany.create_visitor_code` and `urbancompany.delete_visitor_code` actions |
+
+To unlock from Home Assistant or manage visitor codes, open the integration's **Configure** dialog, turn on **Allow unlocking** and set a PIN of 4 to 8 digits. Five wrong PINs block further attempts for five minutes. Anyone who can use your Home Assistant and knows the PIN can open the door. The door locks itself, so there is no lock command.
+
+`create_visitor_code` returns the code. Its `confirmed` value is false if the lock has not yet reported storing it. Urban Company can accept a deletion that the lock does not finish. The delete action reports an error in that case, so check the **Active visitor codes** sensor or the app.
 
 ## Remote unlock and device IDs
 

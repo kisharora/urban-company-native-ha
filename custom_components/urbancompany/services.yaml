@@ -1,0 +1,44 @@
+create_visitor_code:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: urbancompany
+    pin:
+      required: true
+      selector:
+        text:
+          type: password
+    name:
+      required: true
+      selector:
+        text:
+    date:
+      required: true
+      selector:
+        date:
+    start_time:
+      required: true
+      selector:
+        time:
+    end_time:
+      required: true
+      selector:
+        time:
+delete_visitor_code:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: urbancompany
+    pin:
+      required: true
+      selector:
+        text:
+          type: password
+    visitor_code_id:
+      required: true
+      selector:
+        text:

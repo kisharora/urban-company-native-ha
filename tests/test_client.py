@@ -193,7 +193,7 @@ class ClientTests(unittest.TestCase):
         )
         self.assertEqual(settings, {
             "wifi_network": "Home", "wifi_signal": "Medium", "volume": "High", "muted": False,
-            "motion_sensitivity": "High", "visitor_codes": False,
+            "motion_sensitivity": "High", "visitor_codes": [],
             "members": [
                 {"name": "A", "membership": "permanent", "app_access": True, "unlock_methods": {"face": 2, "pin": 0}},
                 {"name": "B", "membership": "permanent", "app_access": False},
@@ -263,6 +263,94 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.set_purifier_preset(purifier, "glass", 3500)
         post.assert_not_called()
+
+
+class LockControlTests(unittest.TestCase):
+    def setUp(self):
+        self.client = UrbanCompanyClient("test-session")
+        self.lock = Appliance("lock-test", "SMART_LOCK_GEN4_ULTRA", "lock", "Lock", "test-account")
+        self.sent = []
+        self.screens = {}
+        self.replies = {}
+        sleep = patch("urbancompany_native.client.time.sleep")
+        sleep.start()
+        self.addCleanup(sleep.stop)
+        post = patch.object(self.client, "_post", side_effect=self.post)
+        post.start()
+        self.addCleanup(post.stop)
+
+    def post(self, path, payload):
+        if path.endswith("/getScreen"):
+            return store(self.screens[payload["screenName"]])
+        name = path.rsplit("/", 1)[1]
+        self.sent.append((name, payload))
+        reply = {"isCompleted": True} if name.endswith("CompletionStatus") else {"success": True}
+        return {"isError": False, "success": {"data": self.replies.get(name, reply)}}
+
+    def test_volume_snaps_to_the_nearest_level(self):
+        for percent, level in ((30, "LOW"), (60, "MEDIUM"), (90, "HIGH")):
+            self.sent.clear()
+            self.client.set_lock_volume(self.lock, percent)
+            self.assertEqual(self.sent[0], (
+                "updateLockVolume", {"applianceId": "lock-test", "volumeLevel": level, "muteActive": False},
+            ))
+        with self.assertRaises(ValueError):
+            self.client.set_lock_volume(self.lock, 101)
+
+    def test_an_unconfirmed_change_is_an_error(self):
+        self.replies["getChildLockUpdateCompletionStatus"] = {"isCompleted": False}
+        with self.assertRaises(UrbanCompanyError):
+            self.client.set_child_lock(self.lock, True)
+
+    def test_controls_reject_other_locks_before_contacting_cloud(self):
+        pro = Appliance("lock-test", "SMART_LOCK_GEN3", "lock", "Lock", "test-account")
+        with self.assertRaises(ValueError):
+            self.client.set_child_lock(pro, True)
+        self.assertEqual(self.sent, [])
+
+    def test_do_not_disturb_keeps_other_schedules(self):
+        def schedule(schedule_id, hours, days):
+            return {"data": {"items": [widget(hours), widget(days)]}, "params": {"scheduleId": schedule_id}}
+
+        self.screens["dnd_schedule_list_page"] = {"scheduleListCard": {"items": [
+            schedule("all", "12:00 AM - 11:59 PM", "Every Mon, Tue, Wed, Thu, Fri, Sat & Sun"),
+            schedule("night", "10:00 PM - 11:00 PM", "Every Mon"),
+        ]}}
+        self.client.set_do_not_disturb(self.lock, False)
+        self.assertEqual(self.sent, [
+            ("deleteDndSchedule", {"applianceId": "lock-test", "scheduleId": "all"}),
+        ])
+
+    def test_door_open_wording_changes_with_time(self):
+        for text, expected in (
+            ("Door is locked", False), ("Door is open", True), ("Door's been open for 7 minutes", True),
+        ):
+            self.screens["device_details"] = {"appliance_details_card": {"items": [widget(text)]}}
+            self.assertIs(self.client.lock_state(self.lock)["door_open"], expected)
+
+    def test_visitor_code_deletion_waits_for_the_lock(self):
+        self.replies["isActionCompleted"] = {"isCompleted": True}
+        self.client.delete_visitor_code(self.lock, "code")
+        self.assertEqual(
+            [(name, payload.get("actionType")) for name, payload in self.sent],
+            [("isActionCompleted", "ADDITION"), ("initiateDeletion", None), ("isActionCompleted", "DELETION")],
+        )
+        self.sent.clear()
+        self.replies["isActionCompleted"] = {"isCompleted": False}
+        with self.assertRaises(UrbanCompanyError):
+            self.client.delete_visitor_code(self.lock, "code")
+        self.assertNotIn("initiateDeletion", [name for name, _ in self.sent])
+
+    def test_unlock_waits_for_success_and_reports_refusal(self):
+        request = {"applianceId": "lock-test", "unlock": 1, "lockUserId": "me", "isOnDemandUnlock": True}
+        self.screens["device_details"] = {"unlock_button_card": {"items": [{"data": request}]}}
+        self.replies["remoteUnlock"] = {"success": True, "lockActivityId": "activity"}
+        self.replies["getRemoteUnlockStatus"] = {"status": "SUCCESS"}
+        self.client.unlock(self.lock)
+        self.assertEqual(self.sent[0], ("remoteUnlock", request))
+        self.replies["getRemoteUnlockStatus"] = {"status": "REJECTED"}
+        with self.assertRaises(UrbanCompanyError):
+            self.client.unlock(self.lock)
 
 
 class ParsingTests(unittest.TestCase):

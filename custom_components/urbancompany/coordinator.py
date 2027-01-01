@@ -5,8 +5,8 @@ import logging
 import time
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator, UpdateFailed
 
@@ -62,6 +62,24 @@ class ApplianceCoordinator(DataUpdateCoordinator[dict]):
         except UrbanCompanyError as err:
             raise UpdateFailed(str(err)) from err
 
+    async def async_command(self, command, *args):
+        """Run a client command, then read the lock's settings back."""
+        try:
+            result = await self.hass.async_add_executor_job(command, self.device, *args)
+        except (UrbanCompanyError, ValueError) as err:
+            raise HomeAssistantError(str(err)) from err
+        finally:
+            self._due["settings"] = 0.0
+            await self.async_refresh()
+        return result
+
+    @callback
+    def async_apply_door_open(self) -> None:
+        """Show a pushed door opening now and fetch its details."""
+        if self.data is not None and not self.data.get("door_open"):
+            self.async_set_updated_data({**self.data, "door_open": True})
+        self._due["activity"] = 0.0
+        self.hass.async_create_task(self.async_request_refresh())
 
     def _read_gen4(self, device: Appliance) -> dict:
         """Read the main screen every time and slower-changing screens less often."""

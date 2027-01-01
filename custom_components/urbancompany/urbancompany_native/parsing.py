@@ -274,10 +274,49 @@ def gen4_notifications(store: dict) -> dict:
 
 
 def gen4_visitor_codes(store: dict) -> dict:
-    """Report whether any visitor code has been created."""
-    if "visitor_code_list_empty_state_card" not in store:
-        return {}
-    return {"visitor_codes": not _visible(store, "visitor_code_list_empty_state_card")}
+    """List active visitor codes without the codes themselves."""
+    codes = []
+    for labels, item in _rows(store.get("active_visitor_code_list_card", {})):
+        code_id = next(find_dicts(item, "visitorCodeId"), {}).get("visitorCodeId")
+        if code_id and labels:
+            codes.append({"id": code_id, "name": labels[0], "validity": ", ".join(labels[1:])})
+    return {"visitor_codes": codes}
+
+
+def gen4_dnd_schedules(store: dict) -> dict:
+    """List do-not-disturb schedules and mark those that cover the whole week."""
+    schedules = []
+    for item in _screen_items(store.get("scheduleListCard", {})):
+        schedule_id = next(find_dicts(item, "scheduleId"), {}).get("scheduleId")
+        labels = _plain(item)
+        if not schedule_id or len(labels) < 2:
+            continue
+        days = all(day in labels[1] for day in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))
+        schedules.append({
+            "id": schedule_id,
+            "time": labels[0],
+            "days": labels[1],
+            "enabled": _toggle(item) is not False,
+            "always": days and labels[0] == "12:00 AM - 11:59 PM",
+        })
+    return {"dnd_schedules": schedules}
+
+
+def gen4_high_security_schedules(store: dict) -> list[dict] | None:
+    """Return the monitoring hours that enabling high security would use."""
+    for params in find_dicts(store.get("highSecuritySettingsCard"), "schedules"):
+        if isinstance(params["schedules"], list) and params["schedules"]:
+            return params["schedules"]
+    return None
+
+
+def gen4_unlock_request(store: dict) -> dict | None:
+    """Return the on-demand unlock request offered by the details screen."""
+    for action in find_dicts(store.get("unlock_button_card"), "isOnDemandUnlock"):
+        request = {key: action.get(key) for key in ("applianceId", "unlock", "lockUserId", "isOnDemandUnlock")}
+        if all(value is not None for value in request.values()):
+            return request
+    return None
 
 
 def gen4_lock_history(store: dict) -> list[dict]:
@@ -352,7 +391,7 @@ def gen4_lock_summary(store: dict, history: list[dict]) -> dict:
     status = " ".join(_plain(store.get("appliance_details_card"))).lower()
     if "door is locked" in status:
         result["door_open"] = False
-    elif re.search(r"door is open", status):
+    elif re.search(r"\bdoor(?: is|['’]s been) open(?:ed)?\b", status):
         result["door_open"] = True
 
     for item in _screen_items(store.get("appliance_settings_card", {})):

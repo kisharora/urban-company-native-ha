@@ -28,5 +28,70 @@
       "reauth_successful": "Urban Company was reauthenticated.",
       "wrong_account": "Sign in with the same Urban Company account."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Door access",
+        "description": "Allow Home Assistant to unlock a Native Lock Ultra and create visitor codes. Anyone who can use your Home Assistant and knows the PIN can open the door.",
+        "data": {
+          "allow_unlock": "Allow unlocking",
+          "unlock_pin": "PIN (4 to 8 digits)"
+        }
+      }
+    },
+    "error": {
+      "invalid_pin": "Enter a PIN of 4 to 8 digits."
+    }
+  },
+  "services": {
+    "create_visitor_code": {
+      "name": "Create visitor code",
+      "description": "Creates a code that opens the door on one day and returns it.",
+      "fields": {
+        "device_id": {
+          "name": "Lock",
+          "description": "The Native Lock Ultra."
+        },
+        "pin": {
+          "name": "PIN",
+          "description": "The PIN from the integration's options."
+        },
+        "name": {
+          "name": "Visitor",
+          "description": "Name shown in the lock's history."
+        },
+        "date": {
+          "name": "Date",
+          "description": "The day the code works."
+        },
+        "start_time": {
+          "name": "Start time",
+          "description": "When the code starts working."
+        },
+        "end_time": {
+          "name": "End time",
+          "description": "When the code stops working."
+        }
+      }
+    },
+    "delete_visitor_code": {
+      "name": "Delete visitor code",
+      "description": "Deletes an active visitor code.",
+      "fields": {
+        "device_id": {
+          "name": "Lock",
+          "description": "The Native Lock Ultra."
+        },
+        "pin": {
+          "name": "PIN",
+          "description": "The PIN from the integration's options."
+        },
+        "visitor_code_id": {
+          "name": "Visitor code ID",
+          "description": "Listed in the attributes of the Active visitor codes sensor."
+        }
+      }
+    }
   }
 }
